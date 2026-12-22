@@ -1,5 +1,12 @@
 enum AudioFormat { mp3, flac, wav, dsf, aac, ogg, m4a, unknown }
 
+class LyricCue {
+  final Duration timestamp;
+  final String text;
+
+  const LyricCue({required this.timestamp, required this.text});
+}
+
 class Song {
   final String id;
   final String title;
@@ -9,10 +16,13 @@ class Song {
   final Duration duration;
   final AudioFormat format;
   final int sampleRate; // e.g., 44100, 96000, 192000, 2822400 (for DSD64)
-  final int bitDepth;   // e.g., 16, 24, 32, 1 (for DSD)
+  final int bitDepth; // e.g., 16, 24, 32, 1 (for DSD)
   final bool isHiRes;
-  final String coverPath; // Extracted embedded artwork (FLAC PICTURE / ID3v2 APIC)
-  final String genre;     // Parsed genre tag (VORBIS_COMMENT / ID3v2 TCON)
+  final String
+      coverPath; // Extracted embedded artwork (FLAC PICTURE / ID3v2 APIC)
+  final String genre; // Parsed genre tag (VORBIS_COMMENT / ID3v2 TCON)
+  final String lyrics;
+  final List<LyricCue> lyricCues;
 
   Song({
     required this.id,
@@ -27,12 +37,16 @@ class Song {
     required this.isHiRes,
     this.coverPath = '',
     this.genre = '',
+    this.lyrics = '',
+    this.lyricCues = const [],
   });
 
   Song copyWith({
     String? coverPath,
     Duration? duration,
     String? path,
+    String? lyrics,
+    List<LyricCue>? lyricCues,
   }) =>
       Song(
         id: id,
@@ -47,9 +61,12 @@ class Song {
         isHiRes: isHiRes,
         coverPath: coverPath ?? this.coverPath,
         genre: genre,
+        lyrics: lyrics ?? this.lyrics,
+        lyricCues: lyricCues ?? this.lyricCues,
       );
 
-  String get genreLabel => genre.trim().isEmpty ? 'Chưa phân loại' : genre.trim();
+  String get genreLabel =>
+      genre.trim().isEmpty ? 'Chưa phân loại' : genre.trim();
 
   String get formatString {
     switch (format) {
@@ -93,6 +110,11 @@ class Song {
         'hr': isHiRes,
         'cov': coverPath,
         'gen': genre,
+        'lyr': lyrics,
+        'lyc': lyricCues
+            .map(
+                (cue) => {'ms': cue.timestamp.inMilliseconds, 'text': cue.text})
+            .toList(),
       };
 
   factory Song.fromJson(Map<String, dynamic> j) => Song(
@@ -102,13 +124,22 @@ class Song {
         album: (j['album'] ?? '') as String,
         path: (j['path'] ?? '') as String,
         duration: Duration(milliseconds: (j['ms'] ?? 0) as int),
-        format: AudioFormat.values
-            .firstWhere((f) => f.name == (j['fmt'] ?? ''), orElse: () => AudioFormat.unknown),
+        format: AudioFormat.values.firstWhere((f) => f.name == (j['fmt'] ?? ''),
+            orElse: () => AudioFormat.unknown),
         sampleRate: (j['sr'] ?? 44100) as int,
         bitDepth: (j['bd'] ?? 16) as int,
         isHiRes: (j['hr'] ?? false) as bool,
         coverPath: (j['cov'] ?? '') as String,
         genre: (j['gen'] ?? '') as String,
+        lyrics: (j['lyr'] ?? '') as String,
+        lyricCues: (j['lyc'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((raw) => LyricCue(
+                  timestamp:
+                      Duration(milliseconds: (raw['ms'] as num?)?.toInt() ?? 0),
+                  text: (raw['text'] ?? '') as String,
+                ))
+            .toList(),
       );
 }
 

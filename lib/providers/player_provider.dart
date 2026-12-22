@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
 import '../services/audio_handler.dart';
+import '../services/audio_output_service.dart';
 import '../services/audio_player_service.dart';
 import '../services/dsd/dsd_converter.dart';
 import '../services/widget_service.dart';
@@ -18,6 +19,22 @@ import '../utils/io_facade.dart';
 /// Playlist playback strategy, cycled from the player screen:
 /// sequential order -> repeat one track -> random shuffle.
 enum PlayMode { sequential, repeatOne, shuffle }
+
+/// User-controlled crossfade preference. Off by default; the duration only
+/// matters while enabled and is clamped to 1..10 seconds.
+class CrossfadePreference {
+  final bool enabled;
+  final int seconds;
+
+  const CrossfadePreference({required this.enabled, required this.seconds});
+}
+
+CrossfadePreference decodeCrossfadePreference(
+    bool? savedEnabled, int? savedSeconds) {
+  final enabled = savedEnabled ?? (savedSeconds != null && savedSeconds > 0);
+  final seconds = (savedSeconds ?? 3).clamp(1, 10);
+  return CrossfadePreference(enabled: enabled, seconds: seconds);
+}
 
 class PlayerProvider with ChangeNotifier {
   static const _prefFolder = 'music_folder_path';
@@ -30,6 +47,9 @@ class PlayerProvider with ChangeNotifier {
   static const _prefCustomAlbums = 'custom_albums_v1';
   static const _prefCustomPlaylists = 'custom_playlists_v1';
   static const _prefDsdConvert = 'dsd_convert_enabled';
+  static const _prefOutputKey = 'audio_output_device_key_v1';
+  static const _prefCrossfadeEnabled = 'crossfade_enabled_v1';
+  static const _prefCrossfadeSeconds = 'crossfade_seconds_v1';
 
   final AudioPlayerService _audioService;
   final Random _rng = Random();
@@ -56,6 +76,16 @@ class PlayerProvider with ChangeNotifier {
   bool _dsdConverting = false;
   double _dsdProgress = 0;
   bool _dsdConvertEnabled = true;
+  bool _crossfadeEnabled = false;
+  int _crossfadeSeconds = 3;
+  bool _crossfading = false;
+  bool _crossfadeAttempted = false;
+  bool _pendingAutoAdvance = false;
+
+  // Preferred output route (Android only). The key survives reconnects;
+  // the id is resolved from the currently connected devices.
+  String? _preferredOutputKey;
+  int? _preferredOutputId;
 
   // --- library state (history / stats / collections) ---
   List<RecentEntry> _recent = [];
@@ -78,6 +108,8 @@ class PlayerProvider with ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get isCustomDspEnabled => _audioService.isCustomDspEnabled;
   PlayMode get playMode => _playMode;
+  bool get crossfadeEnabled => _crossfadeEnabled;
+  int get crossfadeSeconds => _crossfadeSeconds;
 
   /// True while a .dsf file is being converted to PCM before playback.
   bool get isConvertingDsd => _dsdConverting;
@@ -86,6 +118,10 @@ class PlayerProvider with ChangeNotifier {
   /// When enabled, DSF files are converted to PCM so they play on devices
   /// without native DSD support. Turn it off to let the OS/DAC handle DSD.
   bool get dsdConvertEnabled => _dsdConvertEnabled;
+
+  /// Key (`type|name`) of the preferred output device, or null for automatic
+  /// routing. Android only; always null on other platforms.
+  String? get preferredOutputKey => _preferredOutputKey;
 
   List<RecentEntry> get recent => _recent;
   Map<String, List<String>> get customAlbums => _customAlbums;
@@ -111,6 +147,7 @@ class PlayerProvider with ChangeNotifier {
       _position = pos;
       positionNotifier.value = pos;
       _syncWidget();
+      _maybeStartCrossfade(pos);
     });
 
     _audioService.durationStream.listen((dur) {
@@ -122,6 +159,10 @@ class PlayerProvider with ChangeNotifier {
     // Auto-advance to the next track when the current one completes.
     _audioService.processingStateStream.listen((state) {
       if (state == ProcessingState.completed) {
+        if (_crossfading) {
+          _pendingAutoAdvance = true;
+          return;
+        }
         _playNext(autoAdvance: true);
       }
     });
@@ -137,6 +178,14 @@ class PlayerProvider with ChangeNotifier {
       if (m.name == savedMode) _playMode = m;
     }
     _dsdConvertEnabled = prefs.getBool(_prefDsdConvert) ?? true;
+    final crossfade = decodeCrossfadePreference(
+      prefs.getBool(_prefCrossfadeEnabled),
+      prefs.getInt(_prefCrossfadeSeconds),
+    );
+    _crossfadeEnabled = crossfade.enabled;
+    _crossfadeSeconds = crossfade.seconds;
+    _preferredOutputKey = prefs.getString(_prefOutputKey);
+    await _resolvePreferredOutput();
     _loadLibraryState(prefs);
 
     final savedFolder = prefs.getString(_prefFolder);
@@ -161,6 +210,77 @@ class PlayerProvider with ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
+  // AUDIO OUTPUT ROUTING (Android, best-effort)
+  // ---------------------------------------------------------------------------
+  /// Resolves the saved output key to the id of a currently connected device.
+  /// Actual routing is applied when playback starts or when the user picks a
+  /// device explicitly.
+  Future<void> _resolvePreferredOutput() async {
+    final key = _preferredOutputKey;
+    if (key == null || !AudioOutputService.isSupported) return;
+    try {
+      final devices = await AudioOutputService.outputs();
+      for (final device in devices) {
+        if (device.key == key) {
+          _preferredOutputId = device.id;
+          return;
+        }
+      }
+    } catch (_) {
+      // Keep the saved key; the device may be reconnected later.
+    }
+    _preferredOutputId = null;
+  }
+
+  /// Called by the DSP screen after it refreshes the connected outputs. If the
+  /// saved device reappeared with a new platform id, re-apply the preference.
+  Future<void> syncOutputPreference(List<AudioOutputDevice> devices) async {
+    final key = _preferredOutputKey;
+    if (key == null) return;
+    AudioOutputDevice? match;
+    for (final device in devices) {
+      if (device.key == key) {
+        match = device;
+        break;
+      }
+    }
+    if (match == null) {
+      _preferredOutputId = null;
+      return;
+    }
+    if (match.id != _preferredOutputId) {
+      _preferredOutputId = match.id;
+      await _audioService.setPreferredOutputDevice(match.id);
+    }
+  }
+
+  /// Chooses the preferred output route, or null to let Android decide.
+  Future<void> selectOutputDevice(AudioOutputDevice? device) async {
+    _preferredOutputKey = device?.key;
+    _preferredOutputId = device?.id;
+    final applied =
+        await _audioService.setPreferredOutputDevice(_preferredOutputId);
+    debugPrint('Megaudio output: ${_preferredOutputKey ?? "auto"} '
+        '(id=$_preferredOutputId) applied=$applied');
+    if (!applied && device != null) {
+      // The route vanished or the OS refused it: fall back to automatic.
+      _preferredOutputKey = null;
+      _preferredOutputId = null;
+      await _audioService.setPreferredOutputDevice(null);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _preferredOutputKey;
+      if (key == null) {
+        await prefs.remove(_prefOutputKey);
+      } else {
+        await prefs.setString(_prefOutputKey, key);
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
   // FOLDER-BASED PLAYLIST
   // ---------------------------------------------------------------------------
   Future<void> pickMusicFolder() async {
@@ -169,7 +289,8 @@ class PlayerProvider with ChangeNotifier {
     if (defaultTargetPlatform == TargetPlatform.android) {
       final granted = await _ensureStoragePermission();
       if (!granted) {
-        _errorMessage = 'Hãy cấp quyền "Music and audio / All files access" cho app trong Cài đặt Android.';
+        _errorMessage =
+            'Hãy cấp quyền "Music and audio / All files access" cho app trong Cài đặt Android.';
         notifyListeners();
         return;
       }
@@ -177,7 +298,8 @@ class PlayerProvider with ChangeNotifier {
 
     String? path;
     try {
-      path = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Chọn thư mục nhạc');
+      path = await FilePicker.platform
+          .getDirectoryPath(dialogTitle: 'Chọn thư mục nhạc');
     } catch (_) {
       _errorMessage = 'Không mở được hộp thoại chọn thư mục.';
       notifyListeners();
@@ -257,16 +379,20 @@ class PlayerProvider with ChangeNotifier {
       // An empty folder is NOT an error: the user may copy music into it later
       // and press the rescan button.
       _playlist = songs;
-      _currentIndex =
-          currentPath != null ? _playlist.indexWhere((s) => s.path == currentPath) : -1;
-      if (autoPlay && _librarySongs.isNotEmpty && _audioService.currentSong == null) {
+      _currentIndex = currentPath != null
+          ? _playlist.indexWhere((s) => s.path == currentPath)
+          : -1;
+      if (autoPlay &&
+          _librarySongs.isNotEmpty &&
+          _audioService.currentSong == null) {
         await playSong(_librarySongs.first);
       }
       // Extract embedded artwork for the whole playlist in the background so
       // every list row shows its album cover (not just the playing track).
       unawaited(_extractAllCovers());
     } catch (_) {
-      _errorMessage = 'Không thể đọc thư mục nhạc (kiểm tra lại quyền truy cập trên thiết bị).';
+      _errorMessage =
+          'Không thể đọc thư mục nhạc (kiểm tra lại quyền truy cập trên thiết bị).';
     } finally {
       _isLoadingLibrary = false;
       notifyListeners();
@@ -279,8 +405,10 @@ class PlayerProvider with ChangeNotifier {
   List<Song> get _lib => _librarySongs;
 
   List<String> get artistNames {
-    final set = _lib.map((s) => s.artist.trim()).where((a) => a.isNotEmpty).toSet();
-    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final set =
+        _lib.map((s) => s.artist.trim()).where((a) => a.isNotEmpty).toSet();
+    return set.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
   List<Song> songsByArtist(String artist) {
@@ -290,8 +418,10 @@ class PlayerProvider with ChangeNotifier {
   }
 
   List<String> get albumNames {
-    final set = _lib.map((s) => s.album.trim()).where((a) => a.isNotEmpty).toSet();
-    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final set =
+        _lib.map((s) => s.album.trim()).where((a) => a.isNotEmpty).toSet();
+    return set.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
   List<Song> songsInAlbum(String album) {
@@ -302,7 +432,8 @@ class PlayerProvider with ChangeNotifier {
 
   List<String> get genreNames {
     final set = _lib.map((s) => s.genreLabel).toSet();
-    return set.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return set.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
   List<Song> songsInGenre(String genre) {
@@ -319,7 +450,8 @@ class PlayerProvider with ChangeNotifier {
 
   /// Songs ranked by "long time no listen": never played first, then oldest.
   List<Song> get forgottenSongs {
-    final scored = _lib.map((s) => (song: s, last: _lastPlayedAt[s.path] ?? -1)).toList();
+    final scored =
+        _lib.map((s) => (song: s, last: _lastPlayedAt[s.path] ?? -1)).toList();
     scored.sort((a, b) {
       if (a.last == -1 && b.last == -1) {
         return a.song.title.toLowerCase().compareTo(b.song.title.toLowerCase());
@@ -415,6 +547,17 @@ class PlayerProvider with ChangeNotifier {
       }
     }
 
+    _crossfading = false;
+    _crossfadeAttempted = false;
+    _pendingAutoAdvance = false;
+    _audioService.cancelPendingCrossfade();
+
+    // Route to the user's preferred output before the new AudioTrack is
+    // created. The request is cheap; failures fall back to system routing.
+    if (_preferredOutputId != null) {
+      await _audioService.setPreferredOutputDevice(_preferredOutputId);
+    }
+
     final ok = await _audioService.loadSong(song, playPath: playPath);
     if (ok) {
       await _audioService.setRepeatOne(_playMode == PlayMode.repeatOne);
@@ -448,8 +591,19 @@ class PlayerProvider with ChangeNotifier {
 
   Future<void> playPrevious() async {
     if (_playlist.isEmpty) return;
+    if (_crossfading) {
+      // Cancel an in-progress fade and restart the outgoing track cleanly.
+      _audioService.cancelPendingCrossfade();
+      _crossfading = false;
+      _pendingAutoAdvance = false;
+      _crossfadeAttempted = false;
+      await _audioService.seek(Duration.zero);
+      await _audioService.play();
+      return;
+    }
     // Restart current track when we are a few seconds in, like real players.
-    if (_position > const Duration(seconds: 3) && _audioService.currentSong != null) {
+    if (_position > const Duration(seconds: 3) &&
+        _audioService.currentSong != null) {
       await _audioService.seek(Duration.zero);
       return;
     }
@@ -462,7 +616,15 @@ class PlayerProvider with ChangeNotifier {
   }
 
   Future<void> _playNext({bool autoAdvance = false}) async {
-    if (_playlist.isEmpty) return;
+    if (_playlist.isEmpty || (_crossfading && autoAdvance)) return;
+    if (_crossfading) {
+      // A manual skip supersedes the automatic transition.
+      _audioService.cancelPendingCrossfade();
+      _crossfading = false;
+      _pendingAutoAdvance = false;
+    }
+    _crossfadeAttempted = false;
+    _pendingAutoAdvance = false;
     // Repeat-one: replay the current track (fallback when native loop is
     // unavailable — with LoopMode.one the backend loops before ever
     // reaching the completed state).
@@ -480,6 +642,80 @@ class PlayerProvider with ChangeNotifier {
     }
     final next = _resolveNextIndex();
     await playSong(_playlist[next]);
+  }
+
+  void _maybeStartCrossfade(Duration position) {
+    if (!_crossfadeEnabled ||
+        _crossfading ||
+        _crossfadeAttempted ||
+        !_isPlaying ||
+        _playMode != PlayMode.sequential ||
+        _playlist.length < 2 ||
+        _audioService.currentSong == null) {
+      return;
+    }
+    final duration = _duration;
+    if (duration <= const Duration(seconds: 1)) return;
+    final fade = Duration(seconds: _crossfadeSeconds);
+    final triggerAt = duration - fade;
+    if (triggerAt <= Duration.zero || position < triggerAt) return;
+    _crossfading = true;
+    _crossfadeAttempted = true;
+    unawaited(_startCrossfade(_playlist[_resolveNextIndex()]));
+  }
+
+  Future<void> _startCrossfade(Song next) async {
+    var promoted = false;
+    try {
+      final resolvedPath = await _resolvePlayPath(next);
+      if (resolvedPath == null) return;
+      if (!_crossfadeEnabled) return;
+      promoted = await _audioService.crossfadeTo(
+        next,
+        playPath: resolvedPath,
+        duration: Duration(seconds: _crossfadeSeconds),
+      );
+      if (!promoted) return;
+      final index = _playlist.indexWhere((s) => s.path == next.path);
+      if (index >= 0) _currentIndex = index;
+      _duration = _audioService.player.duration ?? next.duration;
+      _position = _audioService.player.position;
+      _isPlaying = _audioService.player.playing;
+      positionNotifier.value = _position;
+      _recordPlay(next);
+      unawaited(_ensureCover(next));
+      unawaited(_ensureNotificationPermission());
+      _syncWidget(force: true);
+      notifyListeners();
+    } finally {
+      final wasPending = _pendingAutoAdvance;
+      _pendingAutoAdvance = false;
+      _crossfading = false;
+      if (promoted) {
+        _crossfadeAttempted = false;
+      } else if (wasPending) {
+        // The outgoing track already reached its end while the transition
+        // failed, so advance normally instead of leaving playback stopped.
+        _crossfadeAttempted = false;
+        unawaited(_playNext(autoAdvance: true));
+      }
+    }
+  }
+
+  /// Returns the path to play, or null when DSD conversion failed.
+  Future<String?> _resolvePlayPath(Song song) async {
+    if (song.format != AudioFormat.dsf || !_dsdConvertEnabled) return song.path;
+    _dsdConverting = true;
+    _dsdProgress = 0;
+    _errorMessage = null;
+    notifyListeners();
+    final converted = await convertDsfToWav(song.path, onProgress: (p) {
+      _dsdProgress = p;
+      notifyListeners();
+    });
+    _dsdConverting = false;
+    _dsdProgress = 0;
+    return converted;
   }
 
   /// Shuffle pool: every song sharing the current song's genre, so shuffle
@@ -539,25 +775,59 @@ class PlayerProvider with ChangeNotifier {
         _playMode = PlayMode.sequential;
     }
     _audioService.setRepeatOne(_playMode == PlayMode.repeatOne);
-    SharedPreferences.getInstance().then((p) => p.setString(_prefPlayMode, _playMode.name));
+    SharedPreferences.getInstance()
+        .then((p) => p.setString(_prefPlayMode, _playMode.name));
     notifyListeners();
   }
 
   void toggleCustomDsp() {
     _audioService.toggleCustomDsp();
-    SharedPreferences.getInstance().then((p) => p.setBool(_prefDsp, _audioService.isCustomDspEnabled));
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool(_prefDsp, _audioService.isCustomDspEnabled));
     notifyListeners();
   }
 
   void setDsdConvertEnabled(bool value) {
     _dsdConvertEnabled = value;
-    SharedPreferences.getInstance().then((p) => p.setBool(_prefDsdConvert, value));
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool(_prefDsdConvert, value));
+    notifyListeners();
+  }
+
+  void setCrossfadeEnabled(bool value) {
+    _crossfadeEnabled = value;
+    _crossfadeAttempted = false;
+    if (!value && _crossfading) {
+      final advance = _pendingAutoAdvance;
+      _audioService.cancelPendingCrossfade();
+      _crossfading = false;
+      _pendingAutoAdvance = false;
+      if (advance) {
+        unawaited(_playNext(autoAdvance: true));
+      } else if (_audioService.player.processingState ==
+          ProcessingState.completed) {
+        // The old track may finish during cancellation before the listener
+        // observes completion. Advance normally when crossfade is switched off.
+        unawaited(_playNext(autoAdvance: true));
+      }
+    }
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setBool(_prefCrossfadeEnabled, value));
+    notifyListeners();
+  }
+
+  void setCrossfadeSeconds(int value) {
+    _crossfadeSeconds = value.clamp(1, 10);
+    _crossfadeAttempted = false;
+    SharedPreferences.getInstance().then(
+        (prefs) => prefs.setInt(_prefCrossfadeSeconds, _crossfadeSeconds));
     notifyListeners();
   }
 
   void toggleSpectrum() {
     _showSpectrum = !_showSpectrum;
-    SharedPreferences.getInstance().then((p) => p.setBool(_prefSpectrum, _showSpectrum));
+    SharedPreferences.getInstance()
+        .then((p) => p.setBool(_prefSpectrum, _showSpectrum));
     notifyListeners();
   }
 
@@ -571,7 +841,10 @@ class PlayerProvider with ChangeNotifier {
   // ---------------------------------------------------------------------------
   void _recordPlay(Song song) {
     _recent.removeWhere((e) => e.song.path == song.path);
-    _recent.insert(0, RecentEntry(song: song, playedAtMs: DateTime.now().millisecondsSinceEpoch));
+    _recent.insert(
+        0,
+        RecentEntry(
+            song: song, playedAtMs: DateTime.now().millisecondsSinceEpoch));
     if (_recent.length > 50) _recent.removeRange(50, _recent.length);
     final now = DateTime.now().millisecondsSinceEpoch;
     _lastPlayedAt[song.path] = now;
@@ -619,12 +892,14 @@ class PlayerProvider with ChangeNotifier {
       final ca = prefs.getString(_prefCustomAlbums);
       if (ca != null && ca.isNotEmpty) {
         final map = jsonDecode(ca) as Map<String, dynamic>;
-        _customAlbums = map.map((k, v) => MapEntry(k, List<String>.from(v as List)));
+        _customAlbums =
+            map.map((k, v) => MapEntry(k, List<String>.from(v as List)));
       }
       final cp = prefs.getString(_prefCustomPlaylists);
       if (cp != null && cp.isNotEmpty) {
         final map = jsonDecode(cp) as Map<String, dynamic>;
-        _customPlaylists = map.map((k, v) => MapEntry(k, List<String>.from(v as List)));
+        _customPlaylists =
+            map.map((k, v) => MapEntry(k, List<String>.from(v as List)));
       }
     } catch (_) {}
   }
@@ -632,7 +907,8 @@ class PlayerProvider with ChangeNotifier {
   Future<void> _saveLibraryState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefRecent, jsonEncode(_recent.map((e) => e.toJson()).toList()));
+      await prefs.setString(
+          _prefRecent, jsonEncode(_recent.map((e) => e.toJson()).toList()));
       await prefs.setString(_prefLastPlayed, jsonEncode(_lastPlayedAt));
       await prefs.setString(_prefPlayCounts, jsonEncode(_playCounts));
       await prefs.setString(_prefCustomAlbums, jsonEncode(_customAlbums));

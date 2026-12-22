@@ -39,7 +39,8 @@ Future<List<String>> listAudioFiles(String folderPath) async {
       try {
         if (e is Directory) {
           stack.add(e);
-        } else if (e is File && CustomDecoderService.isSupportedAudioFile(e.path)) {
+        } else if (e is File &&
+            CustomDecoderService.isSupportedAudioFile(e.path)) {
           results.add(e.path);
         }
       } catch (_) {
@@ -64,14 +65,15 @@ Future<Song?> inspectAudioFile(String path) async {
 Future<String?> extractCoverArtFile(String path) async {
   try {
     final pic = await CustomDecoderService.readCoverArt(path);
-    if (pic == null || pic.$1.isEmpty) return null;
-    return await _saveTempCover(pic.$1, pic.$2, path);
+    if (pic == null || pic.bytes.isEmpty) return null;
+    return await _saveTempCover(pic.bytes, pic.mime, path);
   } catch (_) {
     return null;
   }
 }
 
-Future<String> _saveTempCover(Uint8List data, String mime, String sourcePath) async {
+Future<String> _saveTempCover(
+    Uint8List data, String mime, String sourcePath) async {
   final dir = await getTemporaryDirectory();
   final String ext;
   if (mime.contains('png')) {
@@ -83,7 +85,8 @@ Future<String> _saveTempCover(Uint8List data, String mime, String sourcePath) as
   } else {
     ext = 'jpg';
   }
-  final file = File('${dir.path}${Platform.pathSeparator}cover_${sourcePath.hashCode}.$ext');
+  final file = File(
+      '${dir.path}${Platform.pathSeparator}cover_${sourcePath.hashCode}.$ext');
   await file.writeAsBytes(data, flush: true);
   return file.path;
 }
@@ -100,7 +103,8 @@ Future<Uint8List?> readFileBytes(String path) async {
 
 /// Decodes an image file into a widget; returns null when unreadable.
 /// [cacheWidth] downscales the decode (memory saver for list thumbnails).
-Widget? localCoverImage(String path, {BoxFit fit = BoxFit.cover, int? cacheWidth}) {
+Widget? localCoverImage(String path,
+    {BoxFit fit = BoxFit.cover, int? cacheWidth}) {
   try {
     if (!File(path).existsSync()) return null;
     return Image.file(File(path), fit: fit, cacheWidth: cacheWidth);

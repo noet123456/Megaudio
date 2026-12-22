@@ -3,22 +3,29 @@ import 'package:flutter/services.dart';
 
 /// One connected audio output as reported by Android.
 class AudioOutputDevice {
+  final int id;
   final String name;
-  final String type; // 'USB DAC' / '3.5mm' / 'Bluetooth' / 'Loa trong' ...
+  final String type; // 'USB DAC' / 'Có dây (3.5/4.4)' / 'Bluetooth' / 'Loa trong' ...
   final bool isDac;
   final int maxSampleRate;
 
   const AudioOutputDevice({
+    required this.id,
     required this.name,
     required this.type,
     required this.isDac,
     required this.maxSampleRate,
   });
+
+  /// Stable across reconnects of the same kind of device: platform ids are not
+  /// guaranteed to stay the same, so the preference is persisted by this key.
+  String get key => '$type|$name';
 }
 
-/// Reads the platform's audio output routes so the app can show whether a
-/// USB-C / 3.5mm DAC is connected. Playback routing itself is handled by
-/// Android: audio is sent to the active output automatically.
+/// Reads the platform's audio output routes so the DSP screen can show the
+/// connected USB-C / 3.5mm / Bluetooth devices and pin playback to one of
+/// them. Routing is best-effort: Android may override the preference when
+/// devices are plugged or removed.
 class AudioOutputService {
   static const MethodChannel _channel = MethodChannel('megaudio/audio');
 
@@ -34,6 +41,7 @@ class AudioOutputService {
       for (final item in raw) {
         if (item is! Map) continue;
         result.add(AudioOutputDevice(
+          id: ((item['id'] ?? -1) as num).toInt(),
           name: (item['name'] ?? '') as String,
           type: (item['type'] ?? '') as String,
           isDac: (item['isDac'] ?? false) as bool,

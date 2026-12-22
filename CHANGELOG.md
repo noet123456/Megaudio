@@ -2,6 +2,15 @@
 
 Mỗi mục tương ứng một bản build và được dùng làm release notes trên GitHub.
 
+## v1.11.0+22
+- DSP: thêm mục chọn thiết bị ra âm thanh (Bluetooth / USB DAC / có dây / loa trong) và ghi nhớ lựa chọn cho lần sau.
+- Ưu tiên đường ra đã chọn khi bắt đầu phát bài mới; có thể quay lại "Tự động" bất cứ lúc nào.
+- Lưu ý: 3.5mm và 4.4mm trên Walkman dùng chung một đường ra và máy ưu tiên 4.4mm khi cắm cả hai; không thể phát đồng thời nhiều thiết bị.
+- Crossfade có công tắc bật/tắt riêng và thời lượng 1–10 giây; mặc định tắt.
+- Màn hình phát nhạc lấy màu nền dịu từ artwork nhúng của bài; artwork ưu tiên ảnh bìa trước khi file có nhiều ảnh.
+- Đọc lời nhúng trong MP3/DSF/WAV/FLAC; LRC hoặc ID3 SYLT được đồng bộ theo thời gian phát, lời không timestamp hiển thị dạng văn bản. M4A/AAC/OGG chưa được hỗ trợ đọc lyrics nhúng.
+- Cài đè bản cũ như bình thường, giữ nguyên thư viện, EQ và lịch sử nghe.
+
 ## v1.10.4+21
 - Thanh thu gọn bài đang phát cũng xuất hiện ở màn hình DSP / Equalizer, đủ mặt trên mọi màn hình duyệt thư viện.
 - Không thay đổi thư viện, EQ hay lịch sử nghe khi cài đè.

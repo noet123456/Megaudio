@@ -53,22 +53,26 @@ class MainActivity : AudioServiceActivity() {
     }
 
     /**
-     * Connected output devices as reported by the platform. Android routes
-     * playback to a USB-C DAC / 3.5mm adapter automatically; this only makes
-     * the route visible inside the app.
+     * Connected output devices as reported by the platform. The DSP screen can
+     * pin playback to one of these routes (best-effort; the Android policy may
+     * override it). The 3.5mm and 4.4mm jacks are reported as one wired route.
      */
     private fun audioOutputs(): List<Map<String, Any?>> {
         val devices = ArrayList<Map<String, Any?>>()
+        val seen = HashSet<String>()
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             for (d in am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
                 if (!d.isSink) continue
+                // SCO is the call/voice link; media belongs on A2DP. Listing it
+                // would duplicate the same headset with worse quality.
+                if (d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) continue
                 val typeName = when (d.type) {
                     AudioDeviceInfo.TYPE_USB_HEADSET,
                     AudioDeviceInfo.TYPE_USB_DEVICE,
                     AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB DAC"
                     AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "3.5mm"
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Có dây (3.5/4.4)"
                     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
                     AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
                     AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Loa trong"
@@ -81,9 +85,14 @@ class MainActivity : AudioServiceActivity() {
                 val isDac = d.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
                     d.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                     d.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                val name = d.productName?.toString() ?: "Thiết bị"
+                // Some DACs expose several USB interfaces with the same name;
+                // keep one entry so the picker does not show duplicates.
+                if (!seen.add("$typeName|$name")) continue
                 devices.add(
                     mapOf(
-                        "name" to (d.productName?.toString() ?: "Thiết bị"),
+                        "id" to d.id,
+                        "name" to name,
                         "type" to typeName,
                         "isDac" to isDac,
                         "maxSampleRate" to (d.sampleRates.maxOrNull() ?: 0)
