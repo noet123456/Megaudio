@@ -322,7 +322,7 @@ class PlayerProvider with ChangeNotifier {
     try {
       if (await Permission.audio.isGranted) return true;
       final result = await Permission.audio.request();
-      return result.isGranted;
+      if (result.isGranted) return true;
     } catch (_) {}
     try {
       if (await Permission.storage.isGranted) return true;
