@@ -3,7 +3,7 @@
 Trình nghe nhạc Hi-Res offline cho Windows / Android / Web
 ## Tính năng
 
-- **Thư viện theo thư mục**: chọn folder nhạc (hỗ trợ folder trống, quét đệ quy subfolder, nút quét lại) — MP3 / FLAC / WAV / DSF / AAC / OGG / M4A
+- **Thư viện toàn thiết bị**: không cần chọn thư mục — app tự tìm toàn bộ file nhạc trên máy (MP3 / FLAC / WAV / DSF / AAC / OGG / M4A); Android dùng MediaStore + quyền "Nhạc và âm thanh", Windows quét mọi ổ đĩa cục bộ và bỏ qua thư mục hệ thống; nút quét lại
 - **Parser metadata nhị phân tự viết**: FLAC STREAMINFO + VORBIS_COMMENT, WAV RIFF, DSF, ID3v2 (TIT2/TPE1/TALB/TCON) — đọc sample rate, bit depth, genre, tag thật
 - **Cover art nhúng**: FLAC PICTURE block và ID3v2 APIC (MP3/WAV/DSF), extract nền cho toàn bộ playlist
 - **Thư viện phân loại**: Tất cả bài hát (A→Z), Nghệ sĩ, Album (kèm album tự tạo), Thể loại, Playlist tự tạo

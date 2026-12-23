@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -66,7 +65,8 @@ class PlayerProvider with ChangeNotifier {
   bool _isPlaying = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
-  String? _musicFolderPath;
+  String?
+      _legacyFolderPath; // folder chosen before v1.12: still scanned as an extra root
   bool _showSpectrum = false;
   bool _isLoadingLibrary = false;
   String? _errorMessage;
@@ -102,7 +102,7 @@ class PlayerProvider with ChangeNotifier {
   bool get isPlaying => _isPlaying;
   Duration get position => _position;
   Duration get duration => _duration;
-  String? get musicFolderPath => _musicFolderPath;
+  String? get legacyFolderPath => _legacyFolderPath;
   bool get showSpectrum => _showSpectrum;
   bool get isLoadingLibrary => _isLoadingLibrary;
   String? get errorMessage => _errorMessage;
@@ -190,9 +190,9 @@ class PlayerProvider with ChangeNotifier {
 
     final savedFolder = prefs.getString(_prefFolder);
     if (savedFolder != null && folderExists(savedFolder)) {
-      _musicFolderPath = savedFolder;
-      await _scanFolder(savedFolder, autoPlay: false);
+      _legacyFolderPath = savedFolder;
     }
+    await _scanLibrary(autoPlay: false);
     _syncWidget(force: true);
     notifyListeners();
   }
@@ -281,56 +281,49 @@ class PlayerProvider with ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
-  // FOLDER-BASED PLAYLIST
+  // DEVICE-WIDE LIBRARY
   // ---------------------------------------------------------------------------
-  Future<void> pickMusicFolder() async {
-    // Android 11+ requires the all-files permission before we can list any
-    // user-picked folder. Desktop/web skip this entirely.
+  /// Scans every audio file available on the device. Used both at startup and
+  /// by the "scan again" buttons, so no folder selection is needed.
+  Future<void> rescanLibrary() async {
+    _errorMessage = null;
+    await _scanLibrary(autoPlay: false);
+  }
+
+  /// Kept for callers that still use the old name. Scans the whole device.
+  Future<void> rescanFolder() => rescanLibrary();
+
+  /// On-device scan replaces the old folder picker. Web has no filesystem
+  /// access; the user is told to pick files instead of silently doing nothing.
+  Future<void> scanDevice() async {
+    if (!kSupportsLocalLibrary) {
+      _errorMessage =
+          'Trình duyệt không cho phép tự quét toàn bộ thiết bị. Hãy dùng bản Windows hoặc Android để quét nhạc.';
+      notifyListeners();
+      return;
+    }
     if (defaultTargetPlatform == TargetPlatform.android) {
-      final granted = await _ensureStoragePermission();
+      final granted = await _ensureAudioPermission();
       if (!granted) {
         _errorMessage =
-            'Hãy cấp quyền "Music and audio / All files access" cho app trong Cài đặt Android.';
+            'Cần quyền "Nhạc và âm thanh" để tìm file nhạc trên thiết bị. Hãy cấp quyền trong Cài đặt Android rồi quét lại.';
         notifyListeners();
         return;
       }
     }
-
-    String? path;
-    try {
-      path = await FilePicker.platform
-          .getDirectoryPath(dialogTitle: 'Chọn thư mục nhạc');
-    } catch (_) {
-      _errorMessage = 'Không mở được hộp thoại chọn thư mục.';
-      notifyListeners();
-      return;
-    }
-    if (path == null) return; // user cancelled the dialog
-
-    _musicFolderPath = path;
     _errorMessage = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefFolder, path);
-    await _scanFolder(path, autoPlay: true);
-    notifyListeners();
+    await _scanLibrary(autoPlay: true);
   }
 
-  /// Re-scans the saved folder (user may have copied new files into it).
-  /// The currently playing track is kept if it is still present.
-  Future<void> rescanFolder() async {
-    final folder = _musicFolderPath;
-    if (folder == null) return;
-    _errorMessage = null;
-    await _scanFolder(folder, autoPlay: false);
-  }
-
-  Future<bool> _ensureStoragePermission() async {
+  /// Android 13+ needs READ_MEDIA_AUDIO; older versions use READ_EXTERNAL_STORAGE.
+  /// MediaStore only exposes the audio collection with this permission, so no
+  /// broad "all files access" request is required.
+  Future<bool> _ensureAudioPermission() async {
     try {
-      if (await Permission.manageExternalStorage.isGranted) return true;
-      final result = await Permission.manageExternalStorage.request();
-      if (result.isGranted) return true;
+      if (await Permission.audio.isGranted) return true;
+      final result = await Permission.audio.request();
+      return result.isGranted;
     } catch (_) {}
-    // Older Android versions (<= 10): fall back to classic storage permission.
     try {
       if (await Permission.storage.isGranted) return true;
       final result = await Permission.storage.request();
@@ -352,23 +345,15 @@ class PlayerProvider with ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _scanFolder(String folderPath, {bool autoPlay = false}) async {
+  Future<void> _scanLibrary({bool autoPlay = false}) async {
+    if (_isLoadingLibrary) return;
     _isLoadingLibrary = true;
     notifyListeners();
     try {
-      if (!folderExists(folderPath)) {
-        _playlist = [];
-        _librarySongs = [];
-        _musicFolderPath = null;
-        _currentIndex = -1;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(_prefFolder);
-        _errorMessage = 'Thư mục nhạc không còn tồn tại.';
-        return;
-      }
-
       final currentPath = _audioService.currentSong?.path;
-      final paths = await listAudioFiles(folderPath);
+      final paths = await listAllDeviceAudioFiles(
+        legacyFolder: _legacyFolderPath,
+      );
       final songs = <Song>[];
       for (final p in paths) {
         final song = await inspectAudioFile(p);
@@ -376,8 +361,6 @@ class PlayerProvider with ChangeNotifier {
       }
 
       _librarySongs = songs;
-      // An empty folder is NOT an error: the user may copy music into it later
-      // and press the rescan button.
       _playlist = songs;
       _currentIndex = currentPath != null
           ? _playlist.indexWhere((s) => s.path == currentPath)
@@ -392,7 +375,7 @@ class PlayerProvider with ChangeNotifier {
       unawaited(_extractAllCovers());
     } catch (_) {
       _errorMessage =
-          'Không thể đọc thư mục nhạc (kiểm tra lại quyền truy cập trên thiết bị).';
+          'Không thể quét nhạc trên thiết bị (kiểm tra lại quyền truy cập).';
     } finally {
       _isLoadingLibrary = false;
       notifyListeners();

@@ -3,6 +3,8 @@ package com.noet123456.megaudio
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
+import android.provider.MediaStore
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -50,6 +52,60 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // --- Device-wide music discovery (MediaStore audio collection) ---
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "megaudio/storage")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scanAudioFiles" -> {
+                        // Queries can touch hundreds of rows; run off the UI thread.
+                        Thread {
+                            val files = try {
+                                scanAudioFiles()
+                            } catch (_: Throwable) {
+                                emptyList<String>()
+                            }
+                            runOnUiThread { result.success(files) }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /**
+     * Every audio file MediaStore knows about: internal shared storage, SD
+     * cards and other attached volumes. The app later filters to the formats it
+     * can decode, so indexed recordings that are not music files are skipped.
+     */
+    private fun scanAudioFiles(): List<String> {
+        val files = ArrayList<String>()
+        val projection = arrayOf(MediaStore.Audio.Media.DATA)
+        val resolver = contentResolver
+        // Android 10+ exposes all attached volumes through VOLUME_EXTERNAL
+        // (primary + SD cards). Older devices only had EXTERNAL_CONTENT_URI.
+        val collections = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listOf(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL))
+        } else {
+            listOf(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+        }
+        for (collection in collections) {
+            resolver.query(
+                collection,
+                projection,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val dataColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                if (dataColumn < 0) return@use
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(dataColumn)
+                    if (!path.isNullOrEmpty()) files.add(path)
+                }
+            }
+        }
+        return files
     }
 
     /**

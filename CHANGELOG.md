@@ -2,6 +2,14 @@
 
 Mỗi mục tương ứng một bản build và được dùng làm release notes trên GitHub.
 
+## v1.12.0+23
+- Thư viện: không còn phải chọn thư mục. Nút "Quét nhạc toàn thiết bị" tự tìm toàn bộ file nhạc trên máy (MP3 / FLAC / WAV / DSF / AAC / OGG / M4A).
+- Android: tìm nhạc qua MediaStore (bộ nhớ trong và thẻ nhớ); chỉ xin quyền "Nhạc và âm thanh", không còn yêu cầu quyền truy cập toàn bộ file.
+- Windows: quét tất cả ổ đĩa cục bộ, bỏ qua thư mục hệ thống (Windows, Program Files, $RECYCLE.BIN, thư mục ẩn).
+- Giao diện phát nhạc kiểu đĩa than: đĩa quay khi đang phát, kéo kim đọc trên đĩa để tua.
+- Thư viện nhạc đã chọn thủ công từ bản cũ vẫn được quét thêm; cài đè bản cũ giữ nguyên EQ, lịch sử nghe và playlist.
+- Web: không quét được thiết bị do giới hạn của trình duyệt; app sẽ thông báo rõ.
+
 ## v1.11.0+22
 - DSP: thêm mục chọn thiết bị ra âm thanh (Bluetooth / USB DAC / có dây / loa trong) và ghi nhớ lựa chọn cho lần sau.
 - Ưu tiên đường ra đã chọn khi bắt đầu phát bài mới; có thể quay lại "Tự động" bất cứ lúc nào.

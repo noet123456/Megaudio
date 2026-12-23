@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -134,7 +135,12 @@ class PlayerScreen extends StatelessWidget {
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 440),
                           child: AspectRatio(
-                              aspectRatio: 1, child: _CoverArtwork(song: song)),
+                              aspectRatio: 1,
+                              child: _VinylDeck(
+                                song: song,
+                                provider: provider,
+                                isPlaying: provider.isPlaying,
+                              )),
                         ),
                       ),
                     ),
@@ -745,33 +751,375 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
-class _CoverArtwork extends StatelessWidget {
-  const _CoverArtwork({required this.song});
+/// Vinyl platter with an animated record and a draggable tonearm. Dragging the
+/// stylus radially from the outside edge toward the centre seeks through the
+/// track; the seek is committed once when the drag ends.
+class _VinylDeck extends StatefulWidget {
+  const _VinylDeck({
+    required this.song,
+    required this.provider,
+    required this.isPlaying,
+  });
+
+  final Song song;
+  final PlayerProvider provider;
+  final bool isPlaying;
+
+  @override
+  State<_VinylDeck> createState() => _VinylDeckState();
+}
+
+class _VinylDeckState extends State<_VinylDeck>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin;
+  double? _dragProgress;
+  bool _draggingArm = false;
+  double _dragStartPointerAngle = 0;
+  double _dragStartProgress = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _spin = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 12),
+    );
+    _syncSpin();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VinylDeck oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPlaying != widget.isPlaying) _syncSpin();
+  }
+
+  void _syncSpin() {
+    if (widget.isPlaying) {
+      _spin.repeat();
+    } else {
+      _spin.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  double _progressFromPosition(Duration position) {
+    final total = widget.provider.duration.inMilliseconds;
+    if (total <= 0) return 0;
+    return (position.inMilliseconds / total).clamp(0.0, 1.0);
+  }
+
+  Duration _positionForProgress(double progress) {
+    final total = widget.provider.duration.inMilliseconds;
+    return Duration(milliseconds: (total * progress).round());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = Size(constraints.maxWidth, constraints.maxHeight);
+        return ValueListenableBuilder<Duration>(
+          valueListenable: widget.provider.positionNotifier,
+          builder: (context, position, _) {
+            final progress = _dragProgress ?? _progressFromPosition(position);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (details) {
+                final point = details.localPosition;
+                final pivot = _armPivot(size);
+                final tip = _armTip(size, progress);
+                final distanceFromPivot = (point - pivot).distance;
+                final armDistance = _distanceToSegment(point, pivot, tip);
+                // Ignore the counterweight end (behind the pivot), where the
+                // angle is unstable, and let the rest of the arm be grabbed.
+                final onArm = distanceFromPivot > size.width * .12 &&
+                    distanceFromPivot < size.width * .58 &&
+                    armDistance <= size.width * .08;
+                if (onArm) {
+                  setState(() {
+                    _draggingArm = true;
+                    _dragProgress = progress;
+                    _dragStartProgress = progress;
+                    _dragStartPointerAngle = _pointerAngle(point, size);
+                  });
+                }
+              },
+              onPanUpdate: (details) {
+                if (!_draggingArm) return;
+                final angle = _pointerAngle(details.localPosition, size);
+                final delta = math.atan2(
+                    math.sin(angle - _dragStartPointerAngle),
+                    math.cos(angle - _dragStartPointerAngle));
+                final next = (_dragStartProgress +
+                        delta / (_armAlphaOuter - _armAlphaInner))
+                    .clamp(0.0, 1.0);
+                setState(() => _dragProgress = next);
+              },
+              onPanEnd: (_) async {
+                if (!_draggingArm) return;
+                final targetProgress = _dragProgress ?? progress;
+                setState(() {
+                  _draggingArm = false;
+                  _dragProgress = null;
+                });
+                if (widget.provider.duration > Duration.zero) {
+                  await widget.provider
+                      .seek(_positionForProgress(targetProgress));
+                }
+              },
+              onPanCancel: () => setState(() {
+                _draggingArm = false;
+                _dragProgress = null;
+              }),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Center(
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: AnimatedBuilder(
+                        animation: _spin,
+                        builder: (context, child) => Transform.rotate(
+                          angle: _spin.value * 6.283185307179586,
+                          child: child,
+                        ),
+                        child: _VinylRecord(song: widget.song),
+                      ),
+                    ),
+                  ),
+                  CustomPaint(
+                    painter: _TonearmPainter(progress: progress),
+                    child: const SizedBox.expand(),
+                  ),
+                  Positioned(
+                    left: 12,
+                    bottom: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xB9000000),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: UiColors.line),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        child: Text(
+                          _draggingArm
+                              ? 'KÉO KIM ĐỂ TUA'
+                              : 'VINYL · KÉO KIM ĐỂ TUA',
+                          style: const TextStyle(
+                            color: UiColors.textDim,
+                            fontSize: 9,
+                            letterSpacing: 1.1,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+double _distanceToSegment(Offset point, Offset start, Offset end) {
+  final vector = end - start;
+  final lengthSquared = vector.dx * vector.dx + vector.dy * vector.dy;
+  final t = (((point - start).dx * vector.dx + (point - start).dy * vector.dy) /
+          lengthSquared)
+      .clamp(0.0, 1.0);
+  final closest = start + vector * t;
+  return (point - closest).distance;
+}
+
+class _VinylRecord extends StatelessWidget {
+  const _VinylRecord({required this.song});
 
   final Song song;
 
   @override
   Widget build(BuildContext context) {
-    final Widget content = (song.coverPath.isNotEmpty
-            ? localCoverImage(song.coverPath,
-                fit: BoxFit.cover, cacheWidth: 1024)
-            : null) ??
-        _placeholder();
+    final cover = song.coverPath.isNotEmpty
+        ? localCoverImage(song.coverPath, fit: BoxFit.cover, cacheWidth: 512)
+        : null;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final side = constraints.maxWidth;
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: side * .92,
+              height: side * .92,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const RadialGradient(
+                  colors: [
+                    Color(0xFF303033),
+                    Color(0xFF09090B),
+                    Color(0xFF171719)
+                  ],
+                  stops: [0, .68, 1],
+                ),
+                border: Border.all(color: const Color(0x665C5C60)),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Color(0x77000000),
+                      blurRadius: 25,
+                      offset: Offset(0, 12)),
+                ],
+              ),
+              child: CustomPaint(painter: _RecordGroovesPainter()),
+            ),
+            Container(
+              width: side * .36,
+              height: side * .36,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: UiColors.surface,
+                border: Border.all(color: const Color(0xFFB68748), width: 2),
+              ),
+              child: cover ??
+                  const Center(
+                    child: Icon(LucideIcons.music,
+                        color: UiColors.textFaint, size: 38),
+                  ),
+            ),
+            Container(
+              width: side * .025,
+              height: side * .025,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xFFD7D4CC),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: UiColors.line, width: 0.5),
-      ),
-      child: content,
+class _RecordGroovesPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    final groove = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .7;
+    for (var i = 0; i < 25; i++) {
+      final r = radius * (.43 + i * .021);
+      groove.color =
+          i.isEven ? const Color(0x365D5D60) : const Color(0x1CFFFFFF);
+      canvas.drawCircle(center, r, groove);
+    }
+    final shine = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = const Color(0x33FFFFFF);
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius * .82),
+      -2.4,
+      .65,
+      false,
+      shine,
     );
   }
 
-  Widget _placeholder() => Container(
-        color: UiColors.surface,
-        child: const Center(
-          child: Icon(LucideIcons.music, size: 56, color: UiColors.textFaint),
-        ),
-      );
+  @override
+  bool shouldRepaint(covariant _RecordGroovesPainter oldDelegate) => false;
+}
+
+class _TonearmPainter extends CustomPainter {
+  const _TonearmPainter({required this.progress});
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pivot = _armPivot(size);
+    final tip = _armTip(size, progress);
+    final armVector = tip - pivot;
+    final counterweight = pivot - armVector * .18;
+    canvas.drawLine(
+      counterweight,
+      tip,
+      Paint()
+        ..color = const Color(0xFFD6D1C8)
+        ..strokeWidth = size.width * .018
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      counterweight,
+      size.width * .03,
+      Paint()..color = const Color(0xFF77716A),
+    );
+    canvas.drawCircle(
+      pivot,
+      size.width * .045,
+      Paint()..color = const Color(0xFFB7864D),
+    );
+    canvas.drawCircle(
+      pivot,
+      size.width * .018,
+      Paint()..color = const Color(0xFFE6D3B5),
+    );
+    final head = tip - armVector * .06;
+    canvas.drawLine(
+      tip,
+      head,
+      Paint()
+        ..color = const Color(0xFFE8E1D6)
+        ..strokeWidth = size.width * .025
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      tip,
+      size.width * .024,
+      Paint()..color = const Color(0xFFB7864D),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TonearmPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
+/// Pivot of the tonearm, near the top-right corner of the deck.
+Offset _armPivot(Size size) => Offset(size.width * .9, size.height * .1);
+
+/// Sweep angles (radians) of the arm around the pivot, measured from the
+/// pivot→centre direction: the outer groove and the inner groove.
+const double _armAlphaOuter = 0.76;
+const double _armAlphaInner = 0.36;
+
+/// Stylus tip for [progress] 0..1, swept along a circle around the pivot.
+Offset _armTip(Size size, double progress) {
+  final pivot = _armPivot(size);
+  final toCentre = size.center(Offset.zero) - pivot;
+  final baseAngle = math.atan2(toCentre.dy, toCentre.dx);
+  final alpha = _armAlphaOuter + (_armAlphaInner - _armAlphaOuter) * progress;
+  final angle = baseAngle - alpha;
+  return pivot + Offset(math.cos(angle), math.sin(angle)) * (size.width * .5);
+}
+
+/// Angle of [point] around the tonearm pivot. Because the arm sweeps around
+/// that pivot, dragging the pointer along an arc moves progress one-to-one.
+double _pointerAngle(Offset point, Size size) {
+  final pivot = _armPivot(size);
+  return math.atan2(point.dy - pivot.dy, point.dx - pivot.dx);
 }
 
 String _formatDuration(Duration duration) {
