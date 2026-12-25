@@ -141,7 +141,8 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                     isDense: true,
                     border: InputBorder.none,
                     hintText: 'Tên profile...',
-                    hintStyle: TextStyle(fontSize: 12.5, color: UiColors.textFaint),
+                    hintStyle:
+                        TextStyle(fontSize: 12.5, color: UiColors.textFaint),
                   ),
                   onSubmitted: (v) => Navigator.pop(ctx, v),
                 ),
@@ -154,7 +155,8 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text(
               'HỦY',
-              style: TextStyle(fontSize: 10.5, letterSpacing: 1.5, color: UiColors.textDim),
+              style: TextStyle(
+                  fontSize: 10.5, letterSpacing: 1.5, color: UiColors.textDim),
             ),
           ),
           TextButton(
@@ -272,6 +274,68 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
       _outputs = list;
       _loadingOutputs = false;
     });
+    await Provider.of<PlayerProvider>(context, listen: false)
+        .syncOutputPreference(list);
+  }
+
+  /// One selectable output row: leading icon, title + technical subtitle and
+  /// an amber check for the preferred route.
+  Widget _outputRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool selected,
+    required VoidCallback onTap,
+    Widget? badge,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? UiColors.accent : UiColors.textFaint,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: selected ? UiColors.accent : UiColors.text,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      color: UiColors.textFaint,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (badge != null) badge,
+            if (selected) ...[
+              const SizedBox(width: 8),
+              const Icon(Icons.check_circle, size: 17, color: UiColors.accent),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -282,7 +346,8 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
       backgroundColor: UiColors.bg,
       appBar: AppBar(
         leading: IconButton(
-          icon: const Icon(LucideIcons.arrowLeft, size: 22, color: UiColors.text),
+          icon:
+              const Icon(LucideIcons.arrowLeft, size: 22, color: UiColors.text),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
@@ -316,87 +381,84 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
               ),
               child: Column(
                 children: [
+                  _outputRow(
+                    icon: Icons.autorenew,
+                    title: 'Tự động (theo hệ thống)',
+                    subtitle: 'Android tự chọn khi có thiết bị mới',
+                    selected: provider.preferredOutputKey == null,
+                    onTap: () => provider.selectOutputDevice(null),
+                  ),
                   if (_loadingOutputs)
-                    const Row(
-                      children: [
-                        SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: UiColors.textDim),
-                        ),
-                        SizedBox(width: 12),
-                        Text('Đang đọc thiết bị...',
-                            style: TextStyle(fontSize: 11, color: UiColors.textFaint)),
-                      ],
-                    )
-                  else if (_outputs.isEmpty)
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Không đọc được thiết bị ra.',
-                          style: TextStyle(fontSize: 11, color: UiColors.textFaint)),
-                    )
-                  else
-                    for (final device in _outputs)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              device.isDac
-                                  ? Icons.usb
-                                  : device.type == 'Bluetooth'
-                                      ? Icons.bluetooth
-                                      : Icons.headphones,
-                              size: 18,
-                              color: device.isDac ? UiColors.accent : UiColors.textFaint,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    device.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13, color: UiColors.text),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    device.maxSampleRate > 0
-                                        ? '${device.type} · ${(device.maxSampleRate / 1000).toStringAsFixed(1)} kHz'
-                                        : device.type,
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontFamily: 'monospace',
-                                      color: UiColors.textFaint,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (device.isDac)
-                              const Text(
-                                'DAC',
-                                style: TextStyle(
-                                  fontSize: 9.5,
-                                  letterSpacing: 1.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: UiColors.accent,
-                                ),
-                              ),
-                          ],
-                        ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: UiColors.textDim),
+                          ),
+                          SizedBox(width: 12),
+                          Text('Đang đọc thiết bị...',
+                              style: TextStyle(
+                                  fontSize: 11, color: UiColors.textFaint)),
+                        ],
                       ),
+                    )
+                  else ...[
+                    if (_outputs.isNotEmpty)
+                      const Divider(
+                          height: 1, thickness: 0.5, color: UiColors.line),
+                    if (_outputs.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('Không đọc được thiết bị ra.',
+                              style: TextStyle(
+                                  fontSize: 11, color: UiColors.textFaint)),
+                        ),
+                      )
+                    else
+                      for (final device in _outputs)
+                        _outputRow(
+                          icon: device.isDac
+                              ? Icons.usb
+                              : device.type == 'Bluetooth'
+                                  ? Icons.bluetooth
+                                  : device.type.startsWith('Loa')
+                                      ? Icons.speaker
+                                      : Icons.headphones,
+                          title: device.name,
+                          subtitle: device.maxSampleRate > 0
+                              ? '${device.type} · ${(device.maxSampleRate / 1000).toStringAsFixed(1)} kHz'
+                              : device.type,
+                          selected: provider.preferredOutputKey == device.key,
+                          onTap: () => provider.selectOutputDevice(device),
+                          badge: device.isDac
+                              ? const Text(
+                                  'DAC',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    letterSpacing: 1.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: UiColors.accent,
+                                  ),
+                                )
+                              : null,
+                        ),
+                  ],
                 ],
               ),
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
               child: Text(
-                'Cắm DAC qua USB-C: Android tự định tuyến âm thanh sang DAC. '
-                'Bật "Chuyển DSD sang PCM" để nghe được file DSD trên mọi thiết bị.',
-                style: TextStyle(fontSize: 10, color: UiColors.textFaint, height: 1.5),
+                'Chọn một đầu ra ưu tiên; Android có thể ghi đè khi cắm/rút thiết bị. '
+                'Trên Walkman, 3.5mm và 4.4mm dùng chung một đường ra và không thể phát đồng thời.',
+                style: TextStyle(
+                    fontSize: 10, color: UiColors.textFaint, height: 1.5),
               ),
             ),
             Padding(
@@ -407,11 +469,13 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                   onPressed: _loadOutputs,
                   style: TextButton.styleFrom(
                     foregroundColor: UiColors.textDim,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     minimumSize: Size.zero,
                   ),
                   icon: const Icon(Icons.refresh, size: 14),
-                  label: const Text('LÀM MỚI', style: TextStyle(fontSize: 10, letterSpacing: 1)),
+                  label: const Text('LÀM MỚI',
+                      style: TextStyle(fontSize: 10, letterSpacing: 1)),
                 ),
               ),
             ),
@@ -436,13 +500,19 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                     children: [
                       Text(
                         'Chuyển DSD sang PCM',
-                        style: TextStyle(color: UiColors.text, fontSize: 13.5, fontWeight: FontWeight.w500),
+                        style: TextStyle(
+                            color: UiColors.text,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500),
                       ),
                       SizedBox(height: 3),
                       Text(
                         'Bật để nghe .dsf trên mọi thiết bị. Tắt để phát DSD gốc '
                         'khi máy hoặc DAC hỗ trợ giải mã DSD.',
-                        style: TextStyle(color: UiColors.textFaint, fontSize: 11, height: 1.45),
+                        style: TextStyle(
+                            color: UiColors.textFaint,
+                            fontSize: 11,
+                            height: 1.45),
                       ),
                     ],
                   ),
@@ -465,7 +535,82 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                       'và lưu đệm cho lần phát sau.'
                   : 'Đang tắt: file .dsf được gửi trực tiếp tới thiết bị phát. '
                       'Nếu máy không hỗ trợ DSD, hãy bật lại tuỳ chọn này.',
-              style: const TextStyle(fontSize: 10, color: UiColors.textFaint, height: 1.5),
+              style: const TextStyle(
+                  fontSize: 10, color: UiColors.textFaint, height: 1.5),
+            ),
+          ),
+
+          _sectionLabel('CHUYỂN BÀI · CROSSFADE'),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: UiColors.line, width: 0.5),
+                bottom: BorderSide(color: UiColors.line, width: 0.5),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Crossfade',
+                        style: TextStyle(
+                            color: UiColors.text,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    Switch(
+                      value: provider.crossfadeEnabled,
+                      onChanged: provider.setCrossfadeEnabled,
+                      activeThumbColor: UiColors.accent,
+                      inactiveThumbColor: UiColors.textFaint,
+                      inactiveTrackColor: UiColors.line,
+                    ),
+                  ],
+                ),
+                if (provider.crossfadeEnabled) ...[
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Thời lượng chuyển',
+                          style:
+                              TextStyle(color: UiColors.textDim, fontSize: 12),
+                        ),
+                      ),
+                      Text(
+                        '${provider.crossfadeSeconds} giây',
+                        style: const TextStyle(
+                            color: UiColors.accent,
+                            fontSize: 12,
+                            fontFamily: 'monospace'),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: provider.crossfadeSeconds.toDouble(),
+                    min: 1,
+                    max: 10,
+                    divisions: 9,
+                    activeColor: UiColors.accent,
+                    inactiveColor: UiColors.line,
+                    label: '${provider.crossfadeSeconds}s',
+                    onChanged: (value) =>
+                        provider.setCrossfadeSeconds(value.round()),
+                  ),
+                ],
+                Text(
+                  provider.crossfadeEnabled
+                      ? 'Hai bài chồng lên nhau trong thời gian đã chọn khi phát tuần tự. Tắt công tắc để chuyển bài bình thường.'
+                      : 'Đang tắt. Khi bật, chọn khoảng 1–10 giây để hai bài chồng lên nhau lúc chuyển bài.',
+                  style: const TextStyle(
+                      color: UiColors.textFaint, fontSize: 11, height: 1.45),
+                ),
+              ],
             ),
           ),
 
@@ -540,7 +685,8 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             child: Text(
               'Chọn profile có sẵn hoặc lưu dải tần hiện tại thành profile riêng. '
               'Nhấn × trên profile tự tạo để xoá.',
-              style: TextStyle(fontSize: 10, color: UiColors.textFaint, height: 1.5),
+              style: TextStyle(
+                  fontSize: 10, color: UiColors.textFaint, height: 1.5),
             ),
           ),
 
@@ -571,8 +717,10 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                         child: SliderTheme(
                           data: const SliderThemeData(
                             trackHeight: 2,
-                            thumbShape: RoundSliderThumbShape(enabledThumbRadius: 3),
-                            overlayShape: RoundSliderOverlayShape(overlayRadius: 10),
+                            thumbShape:
+                                RoundSliderThumbShape(enabledThumbRadius: 3),
+                            overlayShape:
+                                RoundSliderOverlayShape(overlayRadius: 10),
                             activeTrackColor: UiColors.accent,
                             inactiveTrackColor: UiColors.line,
                             thumbColor: UiColors.textDim,
@@ -653,7 +801,8 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
     );
   }
 
-  Widget _toggleRow(String title, String subtitle, bool value, ValueChanged<bool> onChanged) {
+  Widget _toggleRow(
+      String title, String subtitle, bool value, ValueChanged<bool> onChanged) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: const BoxDecoration(
@@ -667,10 +816,15 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(color: UiColors.text, fontSize: 13.5, fontWeight: FontWeight.w500),
+                  style: const TextStyle(
+                      color: UiColors.text,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 3),
-                Text(subtitle, style: const TextStyle(color: UiColors.textFaint, fontSize: 11)),
+                Text(subtitle,
+                    style: const TextStyle(
+                        color: UiColors.textFaint, fontSize: 11)),
               ],
             ),
           ),

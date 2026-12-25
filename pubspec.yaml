@@ -1,7 +1,7 @@
 name: megaudio
 description: "Megaudio - a minimalist Hi-Res offline music player for Windows, Android and Web (MP3/FLAC/WAV/DSF)."
 publish_to: 'none'
-version: 1.10.4+21
+version: 1.12.0+23
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -9,7 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  just_audio: ^0.9.36
+  just_audio:
+    path: packages/just_audio
   audio_session: ^0.1.18
   audio_service: ^0.18.15
   file_picker: ^8.0.0

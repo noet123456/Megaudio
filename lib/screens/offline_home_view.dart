@@ -22,10 +22,12 @@ class OfflineHomeView extends StatelessWidget {
             SizedBox(
               width: 22,
               height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2, color: UiColors.textDim),
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: UiColors.textDim),
             ),
             SizedBox(height: 12),
-            Text('Đang đọc thư viện...', style: TextStyle(color: UiColors.textFaint, fontSize: 12)),
+            Text('Đang đọc thư viện...',
+                style: TextStyle(color: UiColors.textFaint, fontSize: 12)),
           ],
         ),
       );
@@ -165,41 +167,40 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasFolder = provider.musicFolderPath != null;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              hasFolder ? Icons.library_music_outlined : Icons.folder_outlined,
+            const Icon(
+              Icons.library_music_outlined,
               color: UiColors.textFaint,
               size: 44,
             ),
             const SizedBox(height: 16),
-            Text(
-              hasFolder ? 'Thư mục chưa có file nhạc' : 'Chưa có nhạc trong thư viện',
-              style: const TextStyle(color: UiColors.textDim, fontSize: 13),
+            const Text(
+              'Chưa tìm thấy nhạc trên thiết bị',
+              style: TextStyle(color: UiColors.textDim, fontSize: 13),
             ),
             const SizedBox(height: 8),
-            Text(
-              hasFolder
-                  ? 'Copy file .mp3 / .flac / .wav / .dsf vào (kể cả trong subfolder)\nrồi quét lại từ menu bên trái'
-                  : 'Chọn thư mục chứa file .mp3, .flac, .wav, .dsf',
+            const Text(
+              'Nhấn quét để tìm toàn bộ file .mp3 / .flac / .wav / .dsf / .aac / .ogg / .m4a\ntrên thiết bị',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: UiColors.textFaint, fontSize: 11, height: 1.5),
+              style: TextStyle(
+                  color: UiColors.textFaint, fontSize: 11, height: 1.5),
             ),
             const SizedBox(height: 24),
             OutlinedButton.icon(
-              onPressed: hasFolder ? provider.rescanFolder : provider.pickMusicFolder,
+              onPressed: provider.scanDevice,
               style: OutlinedButton.styleFrom(
                 foregroundColor: UiColors.text,
                 side: const BorderSide(color: UiColors.line),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
-              icon: Icon(hasFolder ? Icons.refresh : Icons.create_new_folder_outlined, size: 18),
-              label: Text(hasFolder ? 'Quét lại' : 'Chọn thư mục nhạc'),
+              icon: const Icon(Icons.library_music_outlined, size: 18),
+              label: const Text('Quét nhạc trên thiết bị'),
             ),
           ],
         ),

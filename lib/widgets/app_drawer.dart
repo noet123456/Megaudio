@@ -80,20 +80,20 @@ class AppDrawer extends StatelessWidget {
             const Divider(height: 0.5, thickness: 0.5, color: UiColors.line),
             _item(
               context,
-              icon: Icons.create_new_folder_outlined,
-              label: 'Chọn thư mục nhạc',
+              icon: Icons.library_music_outlined,
+              label: 'Quét nhạc toàn thiết bị',
               onTap: () {
                 Navigator.pop(context);
-                provider.pickMusicFolder();
+                provider.scanDevice();
               },
             ),
             _item(
               context,
               icon: Icons.refresh,
-              label: 'Quét lại thư mục',
+              label: 'Quét lại thư viện',
               onTap: () {
                 Navigator.pop(context);
-                provider.rescanFolder();
+                provider.rescanLibrary();
               },
             ),
             _item(
@@ -148,7 +148,8 @@ class AppDrawer extends StatelessWidget {
                 style: const TextStyle(fontSize: 13, color: UiColors.text),
               ),
             ),
-            const Icon(Icons.chevron_right, size: 18, color: UiColors.textFaint),
+            const Icon(Icons.chevron_right,
+                size: 18, color: UiColors.textFaint),
           ],
         ),
       ),

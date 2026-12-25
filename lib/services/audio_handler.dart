@@ -45,7 +45,6 @@ const MediaControl _notifNext = MediaControl(
   action: MediaAction.skipToNext,
 );
 
-
 /// Android media session handler.
 ///
 /// Owns the AudioPlayer and publishes the now-playing [MediaItem] plus the
@@ -53,8 +52,10 @@ const MediaControl _notifNext = MediaControl(
 /// player: compact media notification with artwork and transport controls,
 /// lock-screen card, headset/Bluetooth hardware media buttons, and the
 /// system media picker entry.
-class MegaudioAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
-  final AudioPlayer player = AudioPlayer();
+class MegaudioAudioHandler extends BaseAudioHandler
+    with QueueHandler, SeekHandler {
+  AudioPlayer player = AudioPlayer();
+  final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
 
   /// Wired by AudioPlayerService -> PlayerProvider so the OS "next"/"previous"
   /// buttons follow the same queue logic as the in-app controls.
@@ -62,19 +63,40 @@ class MegaudioAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandl
   Future<void> Function()? onSkipPrevious;
 
   MegaudioAudioHandler() {
-    player.playbackEventStream.listen((_) => _broadcast(), onError: (_, __) {});
-    player.positionStream.listen((p) {
-      playbackState.add(playbackState.value.copyWith(
-        updatePosition: p,
-        bufferedPosition: player.bufferedPosition,
-      ));
-    });
-    player.durationStream.listen((d) {
-      final item = mediaItem.value;
-      if (d != null && d > Duration.zero && item != null) {
-        mediaItem.add(item.copyWith(duration: d));
-      }
-    });
+    _bindPlayer();
+  }
+
+  void _bindPlayer() {
+    for (final subscription in _playerSubscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _playerSubscriptions
+      ..clear()
+      ..add(player.playbackEventStream
+          .listen((_) => _broadcast(), onError: (_, __) {}))
+      ..add(player.positionStream.listen((p) {
+        playbackState.add(playbackState.value.copyWith(
+          updatePosition: p,
+          bufferedPosition: player.bufferedPosition,
+        ));
+      }))
+      ..add(player.durationStream.listen((d) {
+        final item = mediaItem.value;
+        if (d != null && d > Duration.zero && item != null) {
+          mediaItem.add(item.copyWith(duration: d));
+        }
+      }));
+  }
+
+  /// Promotes a prepared crossfade player to the media-session player.
+  Future<void> replacePlayer(AudioPlayer incoming, Song song) async {
+    final previous = player;
+    player = incoming;
+    _bindPlayer();
+    _publishMediaItem(song);
+    _broadcast();
+    unawaited(_applyContrastArtwork(song));
+    await previous.dispose();
   }
 
   AudioProcessingState _mapProcessing(ProcessingState s) {
@@ -115,6 +137,15 @@ class MegaudioAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandl
   /// Publishes the track metadata and starts playback. [playPath] may point
   /// at a converted copy (DSD -> PCM WAV) instead of the original file.
   Future<void> loadSong(Song song, {String? playPath}) async {
+    _publishMediaItem(song);
+    await player.setFilePath(playPath ?? song.path);
+    _startPlayback();
+    // Image processing must never delay the next track from starting, so the
+    // high-contrast artwork is applied in the background.
+    unawaited(_applyContrastArtwork(song));
+  }
+
+  void _publishMediaItem(Song song) {
     final art = song.coverPath;
     mediaItem.add(MediaItem(
       id: song.id,
@@ -130,11 +161,6 @@ class MegaudioAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandl
       displayDescription: song.album,
       extras: {'specs': song.specsLabel},
     ));
-    await player.setFilePath(playPath ?? song.path);
-    _startPlayback();
-    // Image processing must never delay the next track from starting, so the
-    // high-contrast artwork is applied in the background.
-    unawaited(_applyContrastArtwork(song));
   }
 
   /// Replaces the notification artwork with a high-contrast copy once the
@@ -186,10 +212,12 @@ class MegaudioAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandl
   }
 
   @override
-  Future<void> rewind() => player.seek(_clamp(player.position - const Duration(seconds: 10)));
+  Future<void> rewind() =>
+      player.seek(_clamp(player.position - const Duration(seconds: 10)));
 
   @override
-  Future<void> fastForward() => player.seek(_clamp(player.position + const Duration(seconds: 10)));
+  Future<void> fastForward() =>
+      player.seek(_clamp(player.position + const Duration(seconds: 10)));
 
   Duration _clamp(Duration d) {
     if (d < Duration.zero) return Duration.zero;

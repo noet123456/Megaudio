@@ -31,20 +31,21 @@ class HomeScreen extends StatelessWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh, size: 21),
-            onPressed: () => provider.rescanFolder(),
-            tooltip: 'Quét lại thư mục',
+            onPressed: () => provider.rescanLibrary(),
+            tooltip: 'Quét lại thư viện',
           ),
           IconButton(
             icon: const Icon(Icons.tune, size: 21),
             onPressed: () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const EqualizerScreen()));
+              Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const EqualizerScreen()));
             },
             tooltip: 'Equalizer / DSP',
           ),
           IconButton(
-            icon: const Icon(Icons.create_new_folder_outlined, size: 21),
-            onPressed: () => provider.pickMusicFolder(),
-            tooltip: 'Chọn thư mục nhạc',
+            icon: const Icon(Icons.library_music_outlined, size: 21),
+            onPressed: () => provider.scanDevice(),
+            tooltip: 'Quét nhạc toàn thiết bị',
           ),
         ],
         bottom: const PreferredSize(
@@ -57,16 +58,17 @@ class HomeScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (provider.errorMessage != null) _ErrorBanner(provider: provider),
-          if (provider.musicFolderPath != null)
+          if (provider.offlinePlaylist.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Text(
-                provider.musicFolderPath!,
+                'THƯ VIỆN THIẾT BỊ · ${provider.offlinePlaylist.length} BÀI',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 10,
                   fontFamily: 'monospace',
+                  letterSpacing: 0.8,
                   color: UiColors.textFaint,
                 ),
               ),
