@@ -127,21 +127,20 @@ class PlayerScreen extends StatelessWidget {
                   if (provider.errorMessage != null)
                     _ErrorBanner(provider: provider),
 
-                  // Album artwork: large square, hairline border, no glow.
+                  // Vinyl deck: fills the whole area. The disc is drawn
+                  // larger than the deck on purpose — it overflows and is
+                  // clipped, only the spinning centre label must stay fully
+                  // visible. The negative horizontal margin cancels the
+                  // column's 24px padding so the record bleeds to the screen
+                  // edges instead of being cut short inside them.
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 440),
-                          child: AspectRatio(
-                              aspectRatio: 1,
-                              child: _VinylDeck(
-                                song: song,
-                                provider: provider,
-                                isPlaying: provider.isPlaying,
-                              )),
-                        ),
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 8, horizontal: -24),
+                      child: _VinylDeck(
+                        song: song,
+                        provider: provider,
+                        isPlaying: provider.isPlaying,
                       ),
                     ),
                   ),
@@ -319,8 +318,8 @@ class PlayerScreen extends StatelessWidget {
   }
 }
 
-/// Soft, darkened color field derived from the embedded cover. Only the
-/// artwork itself is sampled; without artwork the palette stays black.
+/// Blurred, darkened cover art as the player backdrop; falls back to a soft
+/// colour gradient sampled from the artwork when no cover is available.
 class _ArtworkBackdrop extends StatefulWidget {
   const _ArtworkBackdrop({required this.path});
 
@@ -333,6 +332,7 @@ class _ArtworkBackdrop extends StatefulWidget {
 class _ArtworkBackdropState extends State<_ArtworkBackdrop> {
   List<Color> _colors = const [];
   String _loadedPath = '';
+  Uint8List? _imageBytes;
 
   @override
   void initState() {
@@ -349,10 +349,13 @@ class _ArtworkBackdropState extends State<_ArtworkBackdrop> {
   Future<void> _load() async {
     final path = widget.path;
     if (path.isEmpty) {
-      if (_colors.isNotEmpty || _loadedPath.isNotEmpty) {
+      if (_colors.isNotEmpty ||
+          _loadedPath.isNotEmpty ||
+          _imageBytes != null) {
         setState(() {
           _colors = const [];
           _loadedPath = '';
+          _imageBytes = null;
         });
       }
       return;
@@ -375,6 +378,7 @@ class _ArtworkBackdropState extends State<_ArtworkBackdrop> {
         setState(() {
           _colors = colors;
           _loadedPath = path;
+          _imageBytes = bytes;
         });
       }
     } catch (_) {
@@ -386,6 +390,38 @@ class _ArtworkBackdropState extends State<_ArtworkBackdrop> {
   Widget build(BuildContext context) {
     final colors = _colors;
     final hasColors = colors.length >= 3 && _loadedPath == widget.path;
+    final image = _imageBytes;
+    final hasImage =
+        image != null && image.isNotEmpty && _loadedPath == widget.path;
+    if (hasImage) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          // Low-res decode, heavy blur and a dark scrim keep the record,
+          // lyrics and transport readable over the artwork.
+          ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(sigmaX: 42, sigmaY: 42),
+            child: Image.memory(
+              image,
+              fit: BoxFit.cover,
+              cacheWidth: 160,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.low,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x99000000), Color(0xCC000000)],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return AnimatedContainer(
       duration: const Duration(milliseconds: 450),
       decoration: BoxDecoration(
@@ -823,6 +859,7 @@ class _VinylDeckState extends State<_VinylDeck>
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
+        final deck = _DeckGeometry(size);
         return ValueListenableBuilder<Duration>(
           valueListenable: widget.provider.positionNotifier,
           builder: (context, position, _) {
@@ -831,32 +868,32 @@ class _VinylDeckState extends State<_VinylDeck>
               behavior: HitTestBehavior.opaque,
               onPanStart: (details) {
                 final point = details.localPosition;
-                final pivot = _armPivot(size);
-                final tip = _armTip(size, progress);
+                final pivot = deck.pivot;
+                final tip = deck.tip(progress);
                 final distanceFromPivot = (point - pivot).distance;
                 final armDistance = _distanceToSegment(point, pivot, tip);
-                // Ignore the counterweight end (behind the pivot), where the
-                // angle is unstable, and let the rest of the arm be grabbed.
-                final onArm = distanceFromPivot > size.width * .12 &&
-                    distanceFromPivot < size.width * .58 &&
-                    armDistance <= size.width * .08;
+                // Ignore the counterweight end (behind the pivot, where the
+                // angle is unstable), and let the rest of the arm be grabbed.
+                final onArm = distanceFromPivot > deck.armLength * .16 &&
+                    distanceFromPivot < deck.armLength * 1.06 &&
+                    armDistance <= size.shortestSide * .10;
                 if (onArm) {
                   setState(() {
                     _draggingArm = true;
                     _dragProgress = progress;
                     _dragStartProgress = progress;
-                    _dragStartPointerAngle = _pointerAngle(point, size);
+                    _dragStartPointerAngle = _pointerAngle(point, deck);
                   });
                 }
               },
               onPanUpdate: (details) {
                 if (!_draggingArm) return;
-                final angle = _pointerAngle(details.localPosition, size);
+                final angle = _pointerAngle(details.localPosition, deck);
                 final delta = math.atan2(
                     math.sin(angle - _dragStartPointerAngle),
                     math.cos(angle - _dragStartPointerAngle));
                 final next = (_dragStartProgress +
-                        delta / (_armAlphaOuter - _armAlphaInner))
+                        delta / (deck.alphaOuter - deck.alphaInner))
                     .clamp(0.0, 1.0);
                 setState(() => _dragProgress = next);
               },
@@ -876,53 +913,35 @@ class _VinylDeckState extends State<_VinylDeck>
                 _draggingArm = false;
                 _dragProgress = null;
               }),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Center(
-                    child: AspectRatio(
-                      aspectRatio: 1,
-                      child: AnimatedBuilder(
-                        animation: _spin,
-                        builder: (context, child) => Transform.rotate(
-                          angle: _spin.value * 6.283185307179586,
-                          child: child,
-                        ),
-                        child: _VinylRecord(song: widget.song),
-                      ),
-                    ),
-                  ),
-                  CustomPaint(
-                    painter: _TonearmPainter(progress: progress),
-                    child: const SizedBox.expand(),
-                  ),
-                  Positioned(
-                    left: 12,
-                    bottom: 10,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: const Color(0xB9000000),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: UiColors.line),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        child: Text(
-                          _draggingArm
-                              ? 'KÉO KIM ĐỂ TUA'
-                              : 'VINYL · KÉO KIM ĐỂ TUA',
-                          style: const TextStyle(
-                            color: UiColors.textDim,
-                            fontSize: 9,
-                            letterSpacing: 1.1,
-                            fontWeight: FontWeight.w600,
+              child: ClipRect(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // The disc is bigger than the deck: position it from the
+                    // deck centre and let ClipRect trim the overflow.
+                    Positioned(
+                      left: (size.width - deck.discSize) / 2,
+                      top: (size.height - deck.discSize) / 2,
+                      child: SizedBox(
+                        width: deck.discSize,
+                        height: deck.discSize,
+                        child: AnimatedBuilder(
+                          animation: _spin,
+                          builder: (context, child) => Transform.rotate(
+                            angle: _spin.value * 6.283185307179586,
+                            child: child,
                           ),
+                          child: _VinylRecord(song: widget.song),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                    CustomPaint(
+                      painter:
+                          _TonearmPainter(deck: deck, progress: progress),
+                      child: const SizedBox.expand(),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -942,6 +961,68 @@ double _distanceToSegment(Offset point, Offset start, Offset end) {
   return (point - closest).distance;
 }
 
+/// Geometry of the vinyl deck, derived from the deck's layout size.
+///
+/// The disc is intentionally drawn at 1.5x the deck's shortest side: it
+/// overflows the deck and is clipped (only one corner of the record needs to
+/// be on screen), while the spinning centre label stays fully visible. The
+/// tonearm sweep angles are solved from the pivot/disc geometry so the stylus
+/// still travels from the outer groove (progress 0) to just outside the label
+/// (progress 1) whatever the deck size or aspect ratio.
+class _DeckGeometry {
+  _DeckGeometry(Size size) : size = size {
+    final disc = math.max(size.shortestSide, 1.0) * 1.5;
+    final c = size.center(Offset.zero);
+    final p = Offset(size.width * .88, size.height * .12);
+    final toCentre = c - p;
+    final dist = math.max(toCentre.distance, 1.0);
+    final base = math.atan2(toCentre.dy, toCentre.dx);
+    final rad = disc / 2;
+    final labelR = disc * .20;
+    final armLen = dist + labelR * 1.15;
+    double sweep(double r) {
+      final cosAlpha = (armLen * armLen + dist * dist - r * r) /
+          (2 * armLen * dist);
+      return math.acos(cosAlpha.clamp(-1.0, 1.0));
+    }
+
+    discSize = disc;
+    center = c;
+    pivot = p;
+    distance = dist;
+    baseAngle = base;
+    radius = rad;
+    labelRadius = labelR;
+    armLength = armLen;
+    alphaOuter = sweep(rad * .92);
+    alphaInner = sweep(labelR * 1.15);
+  }
+
+  final Size size;
+  late final double discSize;
+  late final Offset center;
+  late final Offset pivot;
+  late final double distance;
+  late final double baseAngle;
+  late final double radius;
+  late final double labelRadius;
+  late final double armLength;
+  late final double alphaOuter;
+  late final double alphaInner;
+
+  /// Stylus tip for progress 0..1: outer groove → just outside the label.
+  Offset tip(double progress) {
+    final alpha = alphaOuter + (alphaInner - alphaOuter) * progress;
+    final angle = baseAngle - alpha;
+    return pivot + Offset(math.cos(angle), math.sin(angle)) * armLength;
+  }
+}
+
+/// Angle of [point] around the tonearm pivot. Because the arm sweeps around
+/// that pivot, dragging the pointer along an arc moves progress one-to-one.
+double _pointerAngle(Offset point, _DeckGeometry deck) =>
+    math.atan2(point.dy - deck.pivot.dy, point.dx - deck.pivot.dx);
+
 class _VinylRecord extends StatelessWidget {
   const _VinylRecord({required this.song});
 
@@ -950,7 +1031,7 @@ class _VinylRecord extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cover = song.coverPath.isNotEmpty
-        ? localCoverImage(song.coverPath, fit: BoxFit.cover, cacheWidth: 512)
+        ? localCoverImage(song.coverPath, fit: BoxFit.cover, cacheWidth: 640)
         : null;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -958,9 +1039,10 @@ class _VinylRecord extends StatelessWidget {
         return Stack(
           alignment: Alignment.center,
           children: [
+            // Platter fills the whole box; the deck clips the overflow.
             Container(
-              width: side * .92,
-              height: side * .92,
+              width: side,
+              height: side,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: const RadialGradient(
@@ -981,24 +1063,27 @@ class _VinylRecord extends StatelessWidget {
               ),
               child: CustomPaint(painter: _RecordGroovesPainter()),
             ),
+            // Centre label: enlarged artwork reaching the label edge — no
+            // gold ring (the rim visible behind the cover was reported as an
+            // artifact). Only a faint dark hairline defines the label.
             Container(
-              width: side * .36,
-              height: side * .36,
+              width: side * .40,
+              height: side * .40,
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: UiColors.surface,
-                border: Border.all(color: const Color(0xFFB68748), width: 2),
+                border: Border.all(color: const Color(0x59000000), width: 1),
               ),
               child: cover ??
                   const Center(
                     child: Icon(LucideIcons.music,
-                        color: UiColors.textFaint, size: 38),
+                        color: UiColors.textFaint, size: 48),
                   ),
             ),
             Container(
-              width: side * .025,
-              height: side * .025,
+              width: side * .016,
+              height: side * .016,
               decoration: const BoxDecoration(
                 shape: BoxShape.circle,
                 color: Color(0xFFD7D4CC),
@@ -1043,37 +1128,40 @@ class _RecordGroovesPainter extends CustomPainter {
 }
 
 class _TonearmPainter extends CustomPainter {
-  const _TonearmPainter({required this.progress});
+  const _TonearmPainter({required this.deck, required this.progress});
 
+  final _DeckGeometry deck;
   final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pivot = _armPivot(size);
-    final tip = _armTip(size, progress);
+    final pivot = deck.pivot;
+    final tip = deck.tip(progress);
     final armVector = tip - pivot;
-    final counterweight = pivot - armVector * .18;
+    // All widths scale with the arm length so the tonearm grows with the deck.
+    final w = deck.armLength;
+    final counterweight = pivot - armVector * .12;
     canvas.drawLine(
       counterweight,
       tip,
       Paint()
         ..color = const Color(0xFFD6D1C8)
-        ..strokeWidth = size.width * .018
+        ..strokeWidth = w * .020
         ..strokeCap = StrokeCap.round,
     );
     canvas.drawCircle(
       counterweight,
-      size.width * .03,
+      w * .045,
       Paint()..color = const Color(0xFF77716A),
     );
     canvas.drawCircle(
       pivot,
-      size.width * .045,
+      w * .060,
       Paint()..color = const Color(0xFFB7864D),
     );
     canvas.drawCircle(
       pivot,
-      size.width * .018,
+      w * .024,
       Paint()..color = const Color(0xFFE6D3B5),
     );
     final head = tip - armVector * .06;
@@ -1082,44 +1170,19 @@ class _TonearmPainter extends CustomPainter {
       head,
       Paint()
         ..color = const Color(0xFFE8E1D6)
-        ..strokeWidth = size.width * .025
+        ..strokeWidth = w * .028
         ..strokeCap = StrokeCap.round,
     );
     canvas.drawCircle(
       tip,
-      size.width * .024,
+      w * .032,
       Paint()..color = const Color(0xFFB7864D),
     );
   }
 
   @override
   bool shouldRepaint(covariant _TonearmPainter oldDelegate) =>
-      oldDelegate.progress != progress;
-}
-
-/// Pivot of the tonearm, near the top-right corner of the deck.
-Offset _armPivot(Size size) => Offset(size.width * .9, size.height * .1);
-
-/// Sweep angles (radians) of the arm around the pivot, measured from the
-/// pivot→centre direction: the outer groove and the inner groove.
-const double _armAlphaOuter = 0.76;
-const double _armAlphaInner = 0.36;
-
-/// Stylus tip for [progress] 0..1, swept along a circle around the pivot.
-Offset _armTip(Size size, double progress) {
-  final pivot = _armPivot(size);
-  final toCentre = size.center(Offset.zero) - pivot;
-  final baseAngle = math.atan2(toCentre.dy, toCentre.dx);
-  final alpha = _armAlphaOuter + (_armAlphaInner - _armAlphaOuter) * progress;
-  final angle = baseAngle - alpha;
-  return pivot + Offset(math.cos(angle), math.sin(angle)) * (size.width * .5);
-}
-
-/// Angle of [point] around the tonearm pivot. Because the arm sweeps around
-/// that pivot, dragging the pointer along an arc moves progress one-to-one.
-double _pointerAngle(Offset point, Size size) {
-  final pivot = _armPivot(size);
-  return math.atan2(point.dy - pivot.dy, point.dx - pivot.dx);
+      oldDelegate.progress != progress || oldDelegate.deck != deck;
 }
 
 String _formatDuration(Duration duration) {
