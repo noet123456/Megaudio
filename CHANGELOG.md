@@ -2,6 +2,13 @@
 
 Mỗi mục tương ứng một bản build và được dùng làm release notes trên GitHub.
 
+## v1.12.1+24
+- Màn hình phát: đĩa than phóng to, chiếm khoảng nửa màn hình và tràn ra mép màn hình (chỉ đảm bảo nhãn giữa xoay đủ hiển thị).
+- Nền màn hình phát là ảnh bìa thật được làm mờ và tối nhẹ để controls và chữ vẫn rõ.
+- Nhãn artwork ở tâm đĩa phóng to, bỏ viền vàng cũ; bỏ chú thích "VINYL · kéo kim để tua".
+- Kéo kim để tua vẫn hoạt động; hình học cần tay được tính tự động theo kích thước màn hình.
+- Bản build kiểm thử (pre-release): lỗi dò ổ đĩa Windows và EQ chưa nối vào engine phát vẫn chưa được sửa trong phiên bản này.
+
 ## v1.12.0+23
 - Thư viện: không còn phải chọn thư mục. Nút "Quét nhạc toàn thiết bị" tự tìm toàn bộ file nhạc trên máy (MP3 / FLAC / WAV / DSF / AAC / OGG / M4A).
 - Android: tìm nhạc qua MediaStore (bộ nhớ trong và thẻ nhớ); chỉ xin quyền "Nhạc và âm thanh", không còn yêu cầu quyền truy cập toàn bộ file.
